@@ -47,6 +47,71 @@
             #expect(size(view, breadth: 70, vertical: vertical) == dimensions(65, 20, vertical: vertical))
         }
 
+        @Test(.tags(.regression), arguments: [false, true])
+        func outerLineCap_preservesBothLinesOfNestedSeparator(vertical: Bool) {
+            let separator = flow(
+                Group {
+                    box(20, vertical: vertical)
+                    box(20, vertical: vertical).startInNewLine()
+                },
+                vertical: vertical
+            )
+            .itemSeparator { EmptyView() }
+            .fixedSize()
+            let outer = flow(
+                Group {
+                    box(30, vertical: vertical)
+                    box(30, vertical: vertical)
+                },
+                vertical: vertical
+            )
+            .itemSeparator { separator }
+            .maxLines(1)
+
+            #expect(size(outer, breadth: 100, vertical: vertical) == dimensions(90, 20, vertical: vertical))
+        }
+
+        @Test(.tags(.regression), arguments: [false, true], [false, true])
+        func generatedChildren_clearFlowFeaturesAndInheritFlexibility(vertical: Bool, withSeparators: Bool) {
+            var observed: Set<String> = []
+            func child(_ name: String) -> some View {
+                FeatureEnvironmentReader { values in
+                    observed.insert(name)
+                    #expect(values.maxLines == nil)
+                    #expect(values._flowOverflowBuilder == nil)
+                    #expect(values._flowItemSeparator == nil)
+                    #expect(values._flowLineSeparator == nil)
+                    #expect(values.flexibility == .minimum)
+                }
+            }
+            let outer = flow(
+                Group {
+                    box(30, vertical: vertical)
+                    box(30, vertical: vertical)
+                },
+                vertical: vertical
+            )
+            .maxLines(1) { _ in child("overflow") }
+            if withSeparators {
+                let view = outer.itemSeparator { child("item") }.lineSeparator { child("line") }
+                _ = size(view.flexibility(.minimum), breadth: 40, vertical: vertical)
+                #expect(observed == ["item", "line", "overflow"])
+            } else {
+                _ = size(outer.flexibility(.minimum), breadth: 40, vertical: vertical)
+                #expect(observed == ["overflow"])
+            }
+        }
+
+        private struct FeatureEnvironmentReader: View {
+            @Environment(\.self) private var values
+            var inspect: (EnvironmentValues) -> Void
+
+            var body: some View {
+                inspect(values)
+                return Color.clear.frame(width: 4, height: 4)
+            }
+        }
+
         @ViewBuilder
         private func configured(_ view: some View, feature: Feature, vertical: Bool) -> some View {
             switch feature {

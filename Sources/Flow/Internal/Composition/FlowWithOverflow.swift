@@ -25,13 +25,11 @@ public struct _FlowWithOverflow<Content: View, Overflow: View>: View {  // swift
 
     public var body: some View {
         state.flowLayout(layout) { value in
-            content
-                .layoutValue(key: FlexibilityLayoutValueKey.self, value: flexibility)
-                .environment(\.maxLines, nil)
-                .environment(\._flowOverflowBuilder, nil)
+            content.layoutValue(key: FlexibilityLayoutValueKey.self, value: flexibility)
             overflowBuilder(value.overflowCount)
                 .overflowIndicator()
         }
+        .resetFlowFeaturesForChildren()
     }
 }
 

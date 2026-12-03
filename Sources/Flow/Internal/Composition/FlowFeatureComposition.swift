@@ -39,6 +39,7 @@ struct _FlowFeatureComposition<Content: View>: View {  // swiftlint:disable:this
                     .overflowIndicator()
             }
         }
+        .resetFlowFeaturesForChildren()
     }
 
     @ViewBuilder
@@ -47,13 +48,7 @@ struct _FlowFeatureComposition<Content: View>: View {  // swiftlint:disable:this
         // referenced safely inside @ViewBuilder and Group(subviews:) closures.
         let itemSep = itemSeparator
         let lineSep = lineSeparator
-        let tagged =
-            content
-            .layoutValue(key: FlexibilityLayoutValueKey.self, value: flexibility)
-            .environment(\.maxLines, nil)
-            .environment(\._flowItemSeparator, nil)
-            .environment(\._flowLineSeparator, nil)
-            .environment(\._flowOverflowBuilder, nil)
+        let tagged = content.layoutValue(key: FlexibilityLayoutValueKey.self, value: flexibility)
         if itemSep != nil || lineSep != nil {
             // `Group(subviews:)` ships in the Xcode 16 SDK (Swift 6+); earlier toolchains fall back to the
             // `_VariadicView` SPI, which behaves the same back to the minimum deployment targets.

@@ -17,7 +17,7 @@ HFlow {
 ```
 
 The modifier applies to the nearest enclosing flow and does **not** propagate
-to nested flows.
+to nested flows. A flow inside a separator or overflow indicator can set its own line limit.
 
 ## Overflow indicator
 

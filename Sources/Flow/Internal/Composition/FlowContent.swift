@@ -24,3 +24,14 @@ func flowContent<FlowLayoutType: Layout, Content: View>(
         }
     }
 }
+
+extension View {
+    /// Apply to the composed layout after it has consumed its features. All children,
+    /// including views produced by feature builders, can then configure their own flows.
+    func resetFlowFeaturesForChildren() -> some View {
+        environment(\.maxLines, nil)
+            .environment(\._flowItemSeparator, nil)
+            .environment(\._flowLineSeparator, nil)
+            .environment(\._flowOverflowBuilder, nil)
+    }
+}

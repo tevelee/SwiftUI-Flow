@@ -34,13 +34,12 @@ extension FlowLayout {
         guard !proposal.value(on: axis).isFinite else {
             return proposal
         }
-        return ProposedViewSize(
-            size: AxisSize(
-                breadth: bounds.size.value(on: axis),
-                depth: proposal.value(on: axis.perpendicular)
-            ),
-            axis: axis
-        )
+        var effective = proposal
+        switch axis {
+            case .horizontal: effective.width = bounds.width
+            case .vertical: effective.height = bounds.height
+        }
+        return effective
     }
 
     /// Places truncated subviews. SwiftUI requires every subview be placed exactly once, so collapse

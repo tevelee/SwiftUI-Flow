@@ -72,7 +72,7 @@ struct FlowLayout: Sendable {
     ) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
 
-        let result = resolveLayout(in: proposedSize, of: subviews, cache: &cache)
+        let result = resolveLayout(in: proposedSize, wrappingIn: proposedSize, of: subviews, cache: &cache)
         let lines = result.lines
         var size = lines.reduce(AxisSize.zero) { acc, line in
             AxisSize(breadth: max(acc.breadth, line.size.breadth), depth: acc.depth + line.size.depth + line.leadingSpace)
@@ -81,7 +81,7 @@ struct FlowLayout: Sendable {
         if justified, proposedSize.value(on: axis).isFinite {
             size.breadth = proposedSize.value(on: axis)
         }
-        rekeyLineBreaking(toResolvedBreadth: size.breadth, proposal: proposedSize, cache: &cache)
+        cache.recordUnboundedMeasurement(size.breadth, for: proposedSize, axis: axis)
         return CGSize(size: size, axis: axis)
     }
 
@@ -97,7 +97,17 @@ struct FlowLayout: Sendable {
         var bounds = bounds
         bounds.origin = bounds.origin.finite(or: 0)
         var target = bounds.origin.size(on: axis)
-        let result = resolveLayout(in: effectiveProposal(for: proposal, in: bounds), of: subviews, cache: &cache)
+        let placement = effectiveProposal(for: proposal, in: bounds)
+        var wrapping = placement
+        if placement != proposal {
+            let naturalBreadth =
+                cache.measuredBreadth(for: proposal)
+                ?? sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache).value(on: axis)
+            if naturalBreadth == bounds.size.value(on: axis) {
+                wrapping = proposal
+            }
+        }
+        let result = resolveLayout(in: placement, wrappingIn: wrapping, of: subviews, cache: &cache)
 
         for line in result.lines {
             target.depth += line.leadingSpace
@@ -123,26 +133,6 @@ struct FlowLayout: Sendable {
         cache = FlowLayoutCache(subviews, axis: axis)
     }
 
-    /// When `sizeThatFits` was asked with an unbounded breadth, `placeSubviews` substitutes the actual
-    /// bounds width (which equals the breadth we just resolved) as the effective proposal. Re-key the
-    /// cached line-breaking result to that resolved breadth so the second pass finds it without
-    /// recomputing. A no-op when the proposal was already bounded.
-    private func rekeyLineBreaking(
-        toResolvedBreadth resolvedBreadth: CGFloat,
-        proposal: ProposedViewSize,
-        cache: inout FlowLayoutCache
-    ) {
-        guard !proposal.value(on: axis).isFinite, resolvedBreadth.isFinite else { return }
-        let key = FlowLayoutCache.LineBreakingKey(
-            proposedSize: ProposedViewSize(
-                size: AxisSize(breadth: resolvedBreadth, depth: proposal.value(on: axis.perpendicular)),
-                axis: axis
-            ),
-            axis: axis
-        )
-        cache.rekeyLineBreaking(to: key)
-    }
-
     // MARK: - Pipeline spine
 
     struct LayoutResult {
@@ -153,13 +143,14 @@ struct FlowLayout: Sendable {
 
     /// Measurement and line breaking form the cached prefix. Visible-line composition owns the
     /// feature rules around that prefix; geometry, space distribution and placement remain here.
-    func resolveLayout(
+    private func resolveLayout(
         in proposal: ProposedViewSize,
+        wrappingIn wrappingProposal: ProposedViewSize,
         of subviews: some FlowSubviews,
         cache: inout FlowLayoutCache
     ) -> LayoutResult {
         let composition = VisibleLineComposition(cache: cache, axis: axis, itemSpacing: itemSpacing, lineCap: lineCap)
-        let wrapped = wrappedContentLines(of: subviews, in: proposal, cache: &cache, composition: composition)
+        let wrapped = wrappedContentLines(of: subviews, in: wrappingProposal, cache: &cache, composition: composition)
         let visible = composition.compose(wrapped, in: proposal, justified: justified)
 
         // Build geometry, then distribute leftover space across each line.
@@ -180,8 +171,7 @@ struct FlowLayout: Sendable {
         cache: inout FlowLayoutCache,
         composition: VisibleLineComposition
     ) -> WrappedLines {
-        let key = FlowLayoutCache.LineBreakingKey(proposedSize: proposal, axis: axis)
-        if let cached = cache.cachedLineBreaking(for: key) {
+        if let cached = cache.cachedLineBreaking(for: proposal) {
             return cached
         }
 
@@ -189,7 +179,7 @@ struct FlowLayout: Sendable {
             breakerItem(for: subviews[index], at: index, leadingSpace: leadingSpace, in: proposal, cache: cache)
         }
         let wrapped = input.resolve(lineBreaker.wrapItemsToLines(items: input.items, in: availableLineBreakingSpace(in: proposal)))
-        cache.cacheLineBreaking(wrapped, for: key)
+        cache.cacheLineBreaking(wrapped, for: proposal)
         return wrapped
     }
 

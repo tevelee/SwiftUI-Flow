@@ -77,41 +77,13 @@ public struct FlowLayoutCache {
     @usableFromInline
     let placementReporterIndex: Int?
 
-    /// Single-entry memo of the most recent line-breaking result. `sizeThatFits`
-    /// and `placeSubviews` run back-to-back with the same proposal, so caching the
-    /// last result lets the second pass skip the (potentially expensive) line
-    /// breaking. Keyed on the proposed breadth and depth — the only proposal inputs
-    /// the line-breaking step depends on. Cleared whenever the cache is rebuilt.
-    @usableFromInline
-    var lineBreaking: LineBreakingResult?
+    /// Reuse a wrap only for the exact proposal passed to the child views. A child may
+    /// respond differently to an unspecified dimension and an explicitly infinite one.
+    private var lineBreaking: (proposal: ProposedViewSize, lines: WrappedLines)?
 
-    @usableFromInline
-    struct LineBreakingKey: Equatable {
-        @usableFromInline
-        var breadth: CGFloat
-        @usableFromInline
-        var depth: CGFloat
-
-        @usableFromInline
-        init(proposedSize: ProposedViewSize, axis: Axis) {
-            breadth = proposedSize.value(on: axis)
-            depth = proposedSize.value(on: axis.perpendicular)
-        }
-    }
-
-    @usableFromInline
-    struct LineBreakingResult {
-        @usableFromInline
-        var key: LineBreakingKey
-        @usableFromInline
-        var lines: WrappedLines
-
-        @inlinable
-        init(key: LineBreakingKey, lines: WrappedLines) {
-            self.key = key
-            self.lines = lines
-        }
-    }
+    /// Placement of an unbounded proposal keeps its measured wrap at its natural breadth,
+    /// even when SwiftUI probes another size between measurement and placement.
+    private var unboundedMeasurement: (proposal: ProposedViewSize, breadth: CGFloat)?
 
     @inlinable
     init(_ subviews: some FlowSubviews, axis: Axis) {
@@ -127,19 +99,22 @@ public struct FlowLayoutCache {
         placementReporterIndex = subviews.indices.first { subviews[$0][PlacementReporterKey.self] != nil }
     }
 
-    @inlinable
-    func cachedLineBreaking(for key: LineBreakingKey) -> WrappedLines? {
-        lineBreaking?.key == key ? lineBreaking?.lines : nil
+    func cachedLineBreaking(for proposal: ProposedViewSize) -> WrappedLines? {
+        lineBreaking?.proposal == proposal ? lineBreaking?.lines : nil
     }
 
-    @inlinable
-    mutating func cacheLineBreaking(_ lines: WrappedLines, for key: LineBreakingKey) {
-        lineBreaking = LineBreakingResult(key: key, lines: lines)
+    mutating func cacheLineBreaking(_ lines: WrappedLines, for proposal: ProposedViewSize) {
+        lineBreaking = (proposal, lines)
     }
 
-    @inlinable
-    mutating func rekeyLineBreaking(to key: LineBreakingKey) {
-        lineBreaking?.key = key
+    func measuredBreadth(for proposal: ProposedViewSize) -> CGFloat? {
+        unboundedMeasurement?.proposal == proposal ? unboundedMeasurement?.breadth : nil
+    }
+
+    mutating func recordUnboundedMeasurement(_ breadth: CGFloat, for proposal: ProposedViewSize, axis: Axis) {
+        if !proposal.value(on: axis).isFinite {
+            unboundedMeasurement = (proposal, breadth)
+        }
     }
 
     /// Spacing between two subviews: the explicit `itemSpacing` when set, otherwise the distance

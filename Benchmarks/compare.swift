@@ -121,6 +121,23 @@ struct Run: Codable {
     var index: Int
     var prefix: String
     var thermalState: Int
+
+    static func mirrored(profiles: [String], repeats: Int) -> [Run] {
+        var runs: [Run] = []
+        for profile in profiles {
+            for index in 0 ..< repeats {
+                for variant in index.isMultiple(of: 2) ? ["baseline", "candidate"] : ["candidate", "baseline"] {
+                    let prefix = "raw/\(profile)-\(runs.count)-\(variant)"
+                    runs.append(Run(profile: profile, variant: variant, index: index, prefix: prefix, thermalState: -1))
+                }
+            }
+        }
+        return runs
+    }
+
+    func rawResult(in directory: URL) -> URL {
+        directory.appendingPathComponent(prefix + ".jmh.json")
+    }
 }
 
 struct Manifest: Codable {
@@ -135,7 +152,30 @@ struct Manifest: Codable {
     var expected: [String]
     var profiles: [String]
     var sourceHashes: [String: [String: String]]
+    // Older manifests recorded the schedule without the requested repeat count.
+    var repeats: Int?
     var runs: [Run]
+
+    func validateRunPlan(at directory: URL) throws {
+        try validateProfiles(profiles)
+        guard Set(runs.map(\.profile)) == Set(profiles) else { throw ComparisonError("Run profiles differ from manifest profiles") }
+        let runsPerRepeat = 2 * profiles.count
+        let recordedRepeats = runs.count / runsPerRepeat
+        guard recordedRepeats >= 2, runs.count.isMultiple(of: runsPerRepeat), repeats == nil || repeats == recordedRepeats else {
+            throw ComparisonError("Missing or incomplete mirrored repeats")
+        }
+
+        var filesSeen: Set<AnyHashable> = []
+        for (run, slot) in zip(runs, Run.mirrored(profiles: profiles, repeats: recordedRepeats)) {
+            guard run.profile == slot.profile, run.variant == slot.variant, run.index == slot.index else {
+                throw ComparisonError("Expected mirrored run \(slot.profile), \(slot.variant), repeat \(slot.index) at \(run.prefix)")
+            }
+            let path = run.rawResult(in: directory).resolvingSymlinksInPath()
+            let values = try path.resourceValues(forKeys: [.fileResourceIdentifierKey])
+            guard let identifier = values.fileResourceIdentifier as? AnyHashable else { throw ComparisonError("Cannot identify raw result \(path.path)") }
+            guard filesSeen.insert(identifier).inserted else { throw ComparisonError("Reused raw result at \(run.prefix)") }
+        }
+    }
 }
 
 struct Metric: Decodable {
@@ -161,7 +201,7 @@ func validateProfiles(_ profiles: [String]) throws {
 
 func validatedResults(_ run: Run, manifest: Manifest, at output: URL) throws -> [String: Result] {
     let required = try metrics(for: run.profile)
-    let path = output.appendingPathComponent(run.prefix + ".jmh.json")
+    let path = run.rawResult(in: output)
     guard let data = try? Data(contentsOf: path), let rows = try? JSONDecoder().decode([Result].self, from: data) else {
         throw ComparisonError("Rejected invalid/incomplete JMH output: \(path.path). Inspect the matching .log; exit zero is insufficient.")
     }
@@ -217,14 +257,12 @@ func summarize(at output: URL) throws {
         if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
     }
     let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: output.appendingPathComponent("manifest.json")))
-    try validateProfiles(manifest.profiles)
-    guard Set(manifest.runs.map(\.profile)) == Set(manifest.profiles) else { throw ComparisonError("Run profiles differ from manifest profiles") }
+    try manifest.validateRunPlan(at: output)
     let results = try manifest.runs.map { try validatedResults($0, manifest: manifest, at: output) }
     var summaries: [Summary] = []
     for profile in manifest.profiles {
         let baselineRuns = manifest.runs.indices.filter { manifest.runs[$0].profile == profile && manifest.runs[$0].variant == "baseline" }
         let candidateRuns = manifest.runs.indices.filter { manifest.runs[$0].profile == profile && manifest.runs[$0].variant == "candidate" }
-        guard baselineRuns.count >= 2, baselineRuns.count == candidateRuns.count else { throw ComparisonError("Missing mirrored repeats for \(profile)") }
         for name in manifest.expected {
             for metric in try metrics(for: profile) {
                 let baseline = baselineRuns.map { results[$0][name]!.secondaryMetrics[metric]!.scorePercentiles["50.0"]! }
@@ -399,14 +437,6 @@ func runComparison() throws {
             }
         )
     }
-    var runs: [Run] = []
-    for profile in options.profiles {
-        for repeatIndex in 0 ..< options.repeats {
-            for variant in repeatIndex.isMultiple(of: 2) ? ["baseline", "candidate"] : ["candidate", "baseline"] {
-                runs.append(Run(profile: profile, variant: variant, index: repeatIndex, prefix: "raw/\(profile)-\(runs.count)-\(variant)", thermalState: -1))
-            }
-        }
-    }
     var manifest = Manifest(
         baseline: baseline,
         candidate: candidate,
@@ -419,7 +449,8 @@ func runComparison() throws {
         expected: expected,
         profiles: options.profiles,
         sourceHashes: hashes,
-        runs: runs
+        repeats: options.repeats,
+        runs: Run.mirrored(profiles: options.profiles, repeats: options.repeats)
     )
     let manifestPath = output.appendingPathComponent("manifest.json")
     try writeJSON(manifest, to: manifestPath)
@@ -427,7 +458,7 @@ func runComparison() throws {
         manifest.runs[index].thermalState = ProcessInfo.processInfo.thermalState.rawValue
         let run = manifest.runs[index]
         try writeJSON(manifest, to: manifestPath)
-        print("\(Date()) \(index + 1)/\(runs.count): \(run.profile), \(run.variant), \(expected.count) workloads; thermal=\(run.thermalState)")
+        print("\(Date()) \(index + 1)/\(manifest.runs.count): \(run.profile), \(run.variant), \(expected.count) workloads; thermal=\(run.thermalState)")
         fflush(stdout)
         let package = output.appendingPathComponent("packages/\(run.variant)")
         let status = try command(
@@ -438,7 +469,7 @@ func runComparison() throws {
             ],
             at: package,
             environment: ["FLOW_BENCHMARK_PROFILE": run.profile, "FLOW_BENCHMARK_COMPARISON": options.quick ? "0" : "1"],
-            stdout: output.appendingPathComponent(run.prefix + ".jmh.json"),
+            stdout: run.rawResult(in: output),
             stderr: output.appendingPathComponent(run.prefix + ".log")
         )
         guard status == 0 else { throw ComparisonError("Benchmark process failed (\(status)); inspect \(run.prefix).log. No partial results accepted.") }

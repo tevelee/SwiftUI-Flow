@@ -1,5 +1,6 @@
 """Check profile selection through the standalone comparison command."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,7 +12,7 @@ COMMAND = ["xcrun", "--sdk", "macosx", "swift", str(RUNNER)]
 WALL, CPU, INSTRUCTIONS, MALLOC = "Time (wall clock)", "Time (total CPU)", "Instructions", "Malloc (total)"
 
 
-def write_results(directory, profile, metrics, run_profile=None):
+def write_results(directory, profile, metrics, run_profile=None, repeats=2):
     workload = "public/HFlow/profile-test"
     row = {
         "benchmark": workload,
@@ -22,11 +23,13 @@ def write_results(directory, profile, metrics, run_profile=None):
     }
     manifest = dict.fromkeys(("baseline", "candidate", "repositoryHEAD", "compiler", "sdk", "operatingSystem", "filter"), "fixture")
     manifest.update(quick=True, expected=[workload], profiles=[profile], sourceHashes={}, runs=[])
-    for i, variant in enumerate(("baseline", "candidate", "candidate", "baseline")):
-        prefix = f"run{i}"
-        manifest["runs"].append(dict(profile=run_profile or profile, variant=variant, index=i // 2, prefix=prefix, thermalState=0))
-        (directory / f"{prefix}.jmh.json").write_text(json.dumps([row]))
+    for index in range(repeats):
+        for variant in (("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")):
+            prefix = f"run{len(manifest['runs'])}"
+            manifest["runs"].append(dict(profile=run_profile or profile, variant=variant, index=index, prefix=prefix, thermalState=0))
+            (directory / f"{prefix}.jmh.json").write_text(json.dumps([row]))
     (directory / "manifest.json").write_text(json.dumps(manifest))
+    return manifest
 
 
 class BenchmarkProfileTests(unittest.TestCase):
@@ -67,6 +70,64 @@ class BenchmarkProfileTests(unittest.TestCase):
             result = subprocess.run([*COMMAND, "--summarize", directory], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Run profiles differ", result.stderr)
+
+    def test_equal_metrics_from_three_distinct_repeats_are_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            manifest = write_results(directory, "latency", [WALL, CPU], repeats=3)
+            manifest["repeats"] = 3
+            (directory / "manifest.json").write_text(json.dumps(manifest))
+            result = subprocess.run([*COMMAND, "--summarize", directory], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for row in json.loads((directory / "report.json").read_text()):
+                self.assertEqual(row["baselineRepeatSpreadPercent"], 0)
+                self.assertEqual(row["candidateRepeatSpreadPercent"], 0)
+
+    def test_raw_results_must_be_independent(self):
+        for alias in ("same prefix", "symlink", "hard link"):
+            with self.subTest(alias=alias), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                manifest = write_results(directory, "latency", [WALL, CPU])
+                if alias == "same prefix":
+                    for run in manifest["runs"][1:]:
+                        (directory / (run["prefix"] + ".jmh.json")).unlink()
+                        run["prefix"] = "run0"
+                    (directory / "manifest.json").write_text(json.dumps(manifest))
+                else:
+                    original = directory / "run0.jmh.json"
+                    duplicate = directory / "run3.jmh.json"
+                    duplicate.unlink()
+                    if alias == "symlink":
+                        duplicate.symlink_to(original)
+                    else:
+                        os.link(original, duplicate)
+                for name in ("report.json", "report.md", "report.csv"):
+                    (directory / name).write_text("stale report")
+                result = subprocess.run([*COMMAND, "--summarize", directory], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Reused raw result", result.stderr)
+                self.assertFalse(list(directory.glob("report.*")))
+
+    def test_saved_runs_must_match_the_mirrored_schedule(self):
+        for defect in ("duplicate slot", "missing repeat", "unknown variant", "wrong order"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                manifest = write_results(directory, "latency", [WALL, CPU], repeats=3)
+                manifest["repeats"] = 3
+                runs = manifest["runs"]
+                if defect == "duplicate slot":
+                    runs[3]["index"] = 0
+                elif defect == "missing repeat":
+                    del runs[-2:]
+                elif defect == "unknown variant":
+                    runs[1]["variant"] = "other"
+                else:
+                    runs[2], runs[3] = runs[3], runs[2]
+                (directory / "manifest.json").write_text(json.dumps(manifest))
+                result = subprocess.run([*COMMAND, "--summarize", directory], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("mirrored", result.stderr)
+                self.assertFalse((directory / "report.json").exists())
 
 
 if __name__ == "__main__":

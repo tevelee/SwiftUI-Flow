@@ -140,6 +140,9 @@ A nonempty result directory is never overwritten. Use `--help` for the complete 
 Each result directory contains frozen packages, source hashes, compiler/SDK/OS information, the exact
 expected workload names, thermal states, raw JMH output and logs. Every run must have exactly the
 expected workload set, unique names, finite positive metrics and medians, and unchanged dependency pins.
+Revalidation checks the mirrored order and requires a distinct raw file for each profile, variant
+and repeat. New manifests also record the requested repeat count. For older manifests, the runner
+infers it from the recorded schedule.
 The runner rejects malformed exports even when benchmark exits zero. It never combines partial runs.
 A failed comparison retains its raw evidence and produces no valid report; rerun into a new directory.
 

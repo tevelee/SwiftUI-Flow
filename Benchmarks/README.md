@@ -99,6 +99,10 @@ fix; an incomplete layout is not a faster result.
 
 ## Separate timing and allocation passes
 
+`FlowBenchmarks/Profiles.json` lists the JMH metrics compared for each profile. The harness
+requests those counters plus wall time and throughput. The standalone runner reads the same
+file for command-line selection and saved-result validation, and freezes it with each harness.
+
 ```sh
 FLOW_BENCHMARKS=1 FLOW_BENCHMARK_PROFILE=allocations swift package --disable-sandbox benchmark run --target FlowBenchmarks
 ```

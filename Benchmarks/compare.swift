@@ -11,7 +11,8 @@ struct Options {
     var baseline = "3.5.4"
     var candidate = "working-tree"
     var filter = "public/(HFlow|VFlow)/.*"
-    var profiles = ["timing", "allocations"]
+    static let defaultProfiles = ["timing", "allocations"]
+    var profiles = defaultProfiles
     var repeats = 2
     var quick = false
     var output = FileManager.default.temporaryDirectory.appendingPathComponent("flow-comparison-\(UUID().uuidString)")
@@ -29,7 +30,7 @@ struct Options {
                 print(
                     """
                     swift Benchmarks/compare.swift [--baseline REF] [--candidate REF|working-tree]
-                        [--profile timing|latency|allocations|all|both] [--filter FULL-NAME-REGEX]
+                        [--profile \(profileMetrics.keys.sorted().joined(separator: "|"))|both] [--filter FULL-NAME-REGEX]
                         [--repeat N] [--output NEW-DIRECTORY] [--quick]
                     swift Benchmarks/compare.swift --summarize RESULT-DIRECTORY
                     Default: 3.5.4 versus working tree, eager public workloads, two mirrored repeats,
@@ -49,11 +50,8 @@ struct Options {
                     guard let number = Int(value), number >= 2 else { throw ComparisonError("--repeat must be at least two") }
                     repeats = number
                 case "--profile":
-                    guard value == "both" || value.split(separator: ",").allSatisfy({ ["timing", "latency", "allocations", "all"].contains(String($0)) }) else {
-                        throw ComparisonError("Unknown profile \(value)")
-                    }
-                    profiles = value == "both" ? ["timing", "allocations"] : value.split(separator: ",").map(String.init)
-                    guard !profiles.isEmpty, Set(profiles).count == profiles.count else { throw ComparisonError("Profiles must be nonempty and unique") }
+                    profiles = value == "both" ? Self.defaultProfiles : value.split(separator: ",").map(String.init)
+                    try validateProfiles(profiles)
                 case "--output": output = URL(fileURLWithPath: value).standardizedFileURL
                 case "--summarize": summarize = URL(fileURLWithPath: value).standardizedFileURL
                 default: throw ComparisonError("Unknown option \(flag)")
@@ -63,8 +61,15 @@ struct Options {
 }
 
 let files = FileManager.default
+let profileData: Data
+let profileMetrics: [String: [String]]
 let options: Options
-do { options = try Options() } catch {
+do {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("FlowBenchmarks/Profiles.json")
+    profileData = try Data(contentsOf: url)
+    profileMetrics = try JSONDecoder().decode([String: [String]].self, from: profileData)
+    options = try Options()
+} catch {
     fputs("\(error)\n", stderr)
     exit(1)
 }
@@ -144,16 +149,18 @@ struct Result: Decodable {
     var secondaryMetrics: [String: Metric]
 }
 
-func metrics(for profile: String) -> [String] {
-    switch profile {
-        case "timing": ["Time (wall clock)", "Time (total CPU)", "Instructions"]
-        case "latency": ["Time (wall clock)", "Time (total CPU)"]
-        case "allocations": ["Malloc (total)"]
-        default: ["Time (wall clock)", "Time (total CPU)", "Instructions", "Malloc (total)"]
-    }
+func metrics(for profile: String) throws -> [String] {
+    guard let metrics = profileMetrics[profile] else { throw ComparisonError("Unknown profile \(profile)") }
+    return metrics
+}
+
+func validateProfiles(_ profiles: [String]) throws {
+    guard !profiles.isEmpty, Set(profiles).count == profiles.count else { throw ComparisonError("Profiles must be nonempty and unique") }
+    for profile in profiles { _ = try metrics(for: profile) }
 }
 
 func validatedResults(_ run: Run, manifest: Manifest, at output: URL) throws -> [String: Result] {
+    let required = try metrics(for: run.profile)
     let path = output.appendingPathComponent(run.prefix + ".jmh.json")
     guard let data = try? Data(contentsOf: path), let rows = try? JSONDecoder().decode([Result].self, from: data) else {
         throw ComparisonError("Rejected invalid/incomplete JMH output: \(path.path). Inspect the matching .log; exit zero is insufficient.")
@@ -163,7 +170,7 @@ func validatedResults(_ run: Run, manifest: Manifest, at output: URL) throws -> 
         guard let start = row.benchmark.range(of: "public/") else { throw ComparisonError("Unexpected benchmark \(row.benchmark)") }
         let name = String(row.benchmark[start.lowerBound...])
         guard results.updateValue(row, forKey: name) == nil else { throw ComparisonError("Duplicate result \(name)") }
-        for metric in metrics(for: run.profile) {
+        for metric in required {
             guard let value = row.secondaryMetrics[metric], value.score.isFinite, value.score > 0,
                 let median = value.scorePercentiles["50.0"], median.isFinite, median > 0
             else {
@@ -174,7 +181,7 @@ func validatedResults(_ run: Run, manifest: Manifest, at output: URL) throws -> 
                 )
             }
         }
-        if ["timing", "latency"].contains(run.profile), row.secondaryMetrics["Malloc (total)"] != nil {
+        if !required.contains("Malloc (total)"), row.secondaryMetrics["Malloc (total)"] != nil {
             throw ComparisonError("Timing pass unexpectedly enabled allocation instrumentation")
         }
     }
@@ -210,6 +217,8 @@ func summarize(at output: URL) throws {
         if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
     }
     let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: output.appendingPathComponent("manifest.json")))
+    try validateProfiles(manifest.profiles)
+    guard Set(manifest.runs.map(\.profile)) == Set(manifest.profiles) else { throw ComparisonError("Run profiles differ from manifest profiles") }
     let results = try manifest.runs.map { try validatedResults($0, manifest: manifest, at: output) }
     var summaries: [Summary] = []
     for profile in manifest.profiles {
@@ -217,7 +226,7 @@ func summarize(at output: URL) throws {
         let candidateRuns = manifest.runs.indices.filter { manifest.runs[$0].profile == profile && manifest.runs[$0].variant == "candidate" }
         guard baselineRuns.count >= 2, baselineRuns.count == candidateRuns.count else { throw ComparisonError("Missing mirrored repeats for \(profile)") }
         for name in manifest.expected {
-            for metric in metrics(for: profile) {
+            for metric in try metrics(for: profile) {
                 let baseline = baselineRuns.map { results[$0][name]!.secondaryMetrics[metric]!.scorePercentiles["50.0"]! }
                 let candidate = candidateRuns.map { results[$0][name]!.secondaryMetrics[metric]!.scorePercentiles["50.0"]! }
                 let unit = results[baselineRuns[0]][name]!.secondaryMetrics[metric]!.scoreUnit
@@ -258,8 +267,12 @@ func summarize(at output: URL) throws {
     var markdown = "# Public Flow benchmark comparison\n\nBaseline: `\(manifest.baseline)`. Candidate: `\(manifest.candidate)`.\n\n"
     markdown +=
         "\(manifest.expected.count) completed workloads per run. Values are medians of run medians. Positive deltas mean more time/work; repeat spread is max/min minus one. Timing excludes allocation hooks; allocation-pass wall time is not a latency result. No regression threshold is enforced.\n\n"
-    if manifest.profiles.contains("latency") {
-        markdown += "Instruction counts were not requested by the latency profile. This report makes no instruction-count comparison for that profile.\n\n"
+    for profile in manifest.profiles {
+        let compared = try metrics(for: profile)
+        if compared.contains("Time (wall clock)"), !compared.contains("Instructions") {
+            markdown += "Instruction counts were not requested by the \(profile) profile. "
+            markdown += "This report makes no instruction-count comparison for that profile.\n\n"
+        }
     }
     markdown += "| Workload | Profile / metric | Baseline | Candidate | Change | Repeat spread, base / candidate |\n|---|---|---:|---:|---:|---:|\n"
     for row in summaries {
@@ -332,6 +345,7 @@ func runComparison() throws {
             else { throw ComparisonError("Could not export \(revision)") }
             try files.removeItem(at: archive)
         }
+        try profileData.write(to: package.appendingPathComponent("Benchmarks/FlowBenchmarks/Profiles.json"))
         for file in ["PublicFlowBenchmarks.swift", "Configuration.swift"] {
             try files.copyItem(at: harness.appendingPathComponent(file), to: package.appendingPathComponent("Benchmarks/FlowBenchmarks/\(file)"))
         }
@@ -347,7 +361,7 @@ func runComparison() throws {
             dependencies: [.package(url: "https://github.com/ordo-one/benchmark", exact: "1.38.0")],
             targets: [
                 .target(name: "Flow", swiftSettings: [.enableUpcomingFeature("ExistentialAny"), .swiftLanguageMode(.v6)]),
-                .executableTarget(name: "FlowBenchmarks", dependencies: ["Flow", .product(name: "Benchmark", package: "benchmark")], path: "Benchmarks/FlowBenchmarks", swiftSettings: [.enableUpcomingFeature("ExistentialAny"), .swiftLanguageMode(.v6)], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+                .executableTarget(name: "FlowBenchmarks", dependencies: ["Flow", .product(name: "Benchmark", package: "benchmark")], path: "Benchmarks/FlowBenchmarks", resources: [.copy("Profiles.json")], swiftSettings: [.enableUpcomingFeature("ExistentialAny"), .swiftLanguageMode(.v6)], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
             ])
         """.write(to: package.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
         try files.copyItem(at: lock, to: package.appendingPathComponent("Package.resolved"))
@@ -373,12 +387,15 @@ func runComparison() throws {
         }
         expected = names
         let paths = ["Sources", "Benchmarks"].flatMap { directory in
-            files.enumerator(at: package.appendingPathComponent(directory), includingPropertiesForKeys: nil)!
-                .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+            files.enumerator(atPath: package.appendingPathComponent(directory).path)!
+                .compactMap { $0 as? String }
+                .filter { $0.hasSuffix(".swift") || $0 == "FlowBenchmarks/Profiles.json" }
+                .map { "\(directory)/\($0)" }
         }
         hashes[variant] = try Dictionary(
-            uniqueKeysWithValues: paths.map {
-                ($0.path.replacingOccurrences(of: package.path + "/", with: ""), SHA256.hash(data: try Data(contentsOf: $0)).description)
+            uniqueKeysWithValues: paths.map { path in
+                let data = try Data(contentsOf: package.appendingPathComponent(path))
+                return (path, SHA256.hash(data: data).description)
             }
         )
     }

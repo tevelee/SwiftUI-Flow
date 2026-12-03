@@ -79,6 +79,7 @@ if benchmarking {
             name: "FlowBenchmarks",
             dependencies: ["Flow", .product(name: "Benchmark", package: "benchmark")],
             path: "Benchmarks/FlowBenchmarks",
+            resources: [.copy("Profiles.json")],
             swiftSettings: [.enableUpcomingFeature("ExistentialAny"), .swiftLanguageMode(.v6)],
             plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")]
         )

@@ -40,6 +40,8 @@ jobs:
       - uses: ./.github/actions/swift-build-env
         with:
           xcode-version: "26.4"
+      - name: Verify comparison profiles
+        run: python3 Benchmarks/Tests/test_profiles.py
       # This hosted runner omits retired-instruction results; keep physical-Mac timing strict.
       - name: Compare repeated timing and allocation passes
         env:

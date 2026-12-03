@@ -1,0 +1,6 @@
+{
+  "timing": ["Time (wall clock)", "Time (total CPU)", "Instructions"],
+  "latency": ["Time (wall clock)", "Time (total CPU)"],
+  "allocations": ["Malloc (total)"],
+  "all": ["Time (wall clock)", "Time (total CPU)", "Instructions", "Malloc (total)"]
+}

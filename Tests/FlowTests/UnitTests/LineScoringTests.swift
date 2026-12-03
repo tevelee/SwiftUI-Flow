@@ -7,7 +7,7 @@ import Testing
 struct LineScoringTests {
     @Test func growingCandidates_scoreTheSizesThatWillBePlaced() throws {
         // Compare the incremental scorer with full line sizing, which independently sorts each
-        // candidate. Nonzero starts, skipped prefixes, ties and late priorities exercise reuse.
+        // candidate. Nonzero starts, ties and late priorities exercise reuse.
         // NaN priorities use the old unordered dictionary fallback, whose order can vary per call.
         let fixtures: [[MeasuredItem]] = [
             [
@@ -28,20 +28,17 @@ struct LineScoringTests {
             for breadth: CGFloat in [17, 100, 1e16 + 20] {
                 let sizer = LineSizer(availableSpace: breadth)
                 for start in items.indices {
-                    for step in [1, 2] {
-                        var workspace = LineSizingWorkspace()
-                        for end in stride(from: start + 1, through: items.count, by: step) {
-                            let candidate = items[start ..< end]
-                            guard let remaining = sizer.remainingSpace(for: candidate) else { continue }
-                            let placed = try #require(sizer.sizes(of: candidate))
-                            let expected: CGFloat = zip(candidate, placed.items).reduce(0) { total, pair in
-                                let growth = pair.1.size - pair.0.size.lowerBound
-                                return total + growth * growth
-                            }
-                            let score = sizer.metrics(of: candidate, remainingSpace: remaining, workspace: &workspace)
-                            #expect(score.remainingSpace == placed.remainingSpace)
-                            #expect(score.squaredGrowth == expected)
+                    var candidates = BalancedLineCandidates(items[start...], availableSpace: breadth)
+                    while let candidate = candidates.next() {
+                        let range = items[start ..< candidate.end]
+                        guard let placed = sizer.sizes(of: range) else { continue }
+                        let expected: CGFloat = zip(range, placed.items).reduce(0) { total, pair in
+                            let growth = pair.1.size - pair.0.size.lowerBound
+                            return total + growth * growth
                         }
+                        let score = try #require(candidate.penalties)
+                        #expect(score.space == placed.remainingSpace * placed.remainingSpace)
+                        #expect(score.stretch == expected)
                     }
                 }
             }

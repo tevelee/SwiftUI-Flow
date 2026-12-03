@@ -27,7 +27,7 @@ struct LineSizer {
 
     /// Scores the same sequential allocations used for placement. Uniform candidates need no order;
     /// mixed candidates reuse their allocation order and scalar storage across growing prefixes.
-    func metrics(
+    fileprivate func metrics(
         of items: ArraySlice<MeasuredItem>,
         remainingSpace: CGFloat,
         workspace: inout LineSizingWorkspace
@@ -106,12 +106,7 @@ struct LineSizer {
             distributeUnorderedItems(items, into: &result, remainingSpace: &remainingSpace)
             return result
         }
-        let order = items.indices.sorted { left, right in
-            if items[left].priority == items[right].priority {
-                return items[left].growingPotential < items[right].growingPotential
-            }
-            return items[left].priority > items[right].priority
-        }
+        let order = items.indices.sorted { items[$0].receivesGrowth(before: items[$1]) }
         forEachAllocation(in: items, order: order, remainingSpace: &remainingSpace) { index, allocation in
             result[index - items.startIndex].size += allocation
         }
@@ -174,9 +169,59 @@ struct LineSizer {
 @usableFromInline
 typealias SizedLine = (items: WrappedLine, remainingSpace: CGFloat)
 
+/// Scores successive prefixes of one suffix. The fit, rigid fast path, and reusable allocation
+/// order advance together. An overflowing prefix can still be followed by one that fits.
+struct BalancedLineCandidates {
+    struct Candidate {
+        let end: Int
+        let penalties: (space: CGFloat, stretch: CGFloat)?
+    }
+
+    private let items: ArraySlice<MeasuredItem>
+    private var end: Int
+    private let sizer: LineSizer
+    private var fitter: LineFitter
+    private var rigid = true
+    private var workspace = LineSizingWorkspace()
+
+    init(_ items: ArraySlice<MeasuredItem>, availableSpace: CGFloat) {
+        self.items = items
+        end = items.startIndex
+        sizer = LineSizer(availableSpace: availableSpace)
+        fitter = LineFitter(availableSpace: availableSpace)
+    }
+
+    mutating func next() -> Candidate? {
+        guard end < items.endIndex else { return nil }
+        let item = items[end]
+        // A structural break ends this start position, even when later spacing is negative.
+        guard end == items.startIndex || !(item.isLineBreakView || item.shouldStartInNewLine) else { return nil }
+        end += 1
+        fitter.append(item)
+        rigid = rigid && item.growingPotential == 0 && item.size.lowerBound.isFinite
+        if let remaining = fitter.remainingSpace {
+            if rigid { return Candidate(end: end, penalties: (remaining * remaining, 0)) }
+            let metrics = sizer.metrics(of: items[..<end], remainingSpace: remaining, workspace: &workspace)
+            return Candidate(end: end, penalties: (metrics.remainingSpace * metrics.remainingSpace, metrics.squaredGrowth))
+        }
+        let overflow = item.size.lowerBound - sizer.availableSpace
+        if end == items.startIndex + 1, overflow > 0 {
+            return Candidate(end: end, penalties: (overflow * overflow, 0))
+        }
+        return Candidate(end: end, penalties: nil)
+    }
+}
+
+extension MeasuredItem {
+    fileprivate func receivesGrowth(before other: MeasuredItem) -> Bool {
+        if priority == other.priority { return growingPotential < other.growingPotential }
+        return priority > other.priority
+    }
+}
+
 /// Reuses candidate allocation order and scalar scratch storage for one balanced start position.
 /// Extending a candidate inserts only its new indices, rather than sorting every prefix again.
-struct LineSizingWorkspace {
+private struct LineSizingWorkspace {
     private(set) var order: [Int] = []
     var squaredGrowth: [CGFloat] = []
     private var preparedEnd: Int?
@@ -196,11 +241,7 @@ struct LineSizingWorkspace {
             while lower < upper {
                 let middle = (lower + upper) / 2
                 let other = items[order[middle]]
-                let precedes =
-                    item.priority == other.priority
-                    ? item.growingPotential < other.growingPotential
-                    : item.priority > other.priority
-                if precedes { upper = middle } else { lower = middle + 1 }
+                if item.receivesGrowth(before: other) { upper = middle } else { lower = middle + 1 }
             }
             order.insert(index, at: lower)
         }

@@ -65,25 +65,11 @@ struct KnuthPlassSolver {
     private mutating func chooseBestBreak(startingAt start: Int) {
         // The cost of reaching `start` is final: every earlier start has already offered
         // its candidates. Extend each candidate in encounter order to preserve fit arithmetic.
-        var fitter = LineFitter(availableSpace: availableSpace)
-        var canScoreWithoutSizing = true
-        var workspace = LineSizingWorkspace()
-        for end in (start + 1) ... items.count {
-            let range = start ..< end
-            let item = items[end - 1]
-            // A structural break cannot be recovered by later negative spacing.
-            if range.count > 1, item.isLineBreakView || item.shouldStartInNewLine { break }
-            fitter.append(item)
-            canScoreWithoutSizing = canScoreWithoutSizing && item.growingPotential == 0 && item.size.lowerBound.isFinite
-            guard
-                let penalties = penalties(
-                    for: range,
-                    remainingSpace: fitter.remainingSpace,
-                    canScoreWithoutSizing: canScoreWithoutSizing,
-                    workspace: &workspace
-                )
-            else {
-                if range.count > 1, mayStopAtFirstOverflow { break }
+        var candidates = BalancedLineCandidates(items[start...], availableSpace: availableSpace)
+        while let candidate = candidates.next() {
+            let end = candidate.end
+            guard let penalties = candidate.penalties else {
+                if end > start + 1, mayStopAtFirstOverflow { break }
                 continue
             }
             let candidateCost = costs[start] + penalties.space + penalties.stretch + lineCountBias(for: start)
@@ -96,28 +82,6 @@ struct KnuthPlassSolver {
         }
     }
 
-    private func penalties(
-        for range: Range<Int>,
-        remainingSpace: CGFloat?,
-        canScoreWithoutSizing: Bool,
-        workspace: inout LineSizingWorkspace
-    ) -> (space: CGFloat, stretch: CGFloat)? {
-        if let remainingSpace {
-            if canScoreWithoutSizing { return (space: remainingSpace * remainingSpace, stretch: 0) }
-            let calculation = LineSizer(availableSpace: availableSpace).metrics(of: items[range], remainingSpace: remainingSpace, workspace: &workspace)
-            let remaining = calculation.remainingSpace
-            return (
-                space: remaining * remaining,
-                stretch: calculation.squaredGrowth
-            )
-        }
-
-        guard range.count == 1, let overflow = overflowPenalty(for: items[range.lowerBound]) else {
-            return nil
-        }
-        return (space: overflow * overflow, stretch: 0)
-    }
-
     private func lineCountBias(for start: Int) -> CGFloat {
         // Bias toward fewer lines: every chosen break contributes this term, and
         // earlier break points (smaller `start`, i.e. more items deferred to later
@@ -125,11 +89,6 @@ struct KnuthPlassSolver {
         // The weight is a heuristic kept small relative to the squared space/stretch
         // penalties so it mainly breaks ties between otherwise comparable layouts.
         CGFloat(items.count - start) * 5
-    }
-
-    private func overflowPenalty(for item: MeasuredItem) -> CGFloat? {
-        let overflow = item.size.lowerBound - availableSpace
-        return overflow > 0 ? overflow : nil
     }
 
     private func rebuildLines() -> WrappedLines {

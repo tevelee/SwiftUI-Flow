@@ -23,10 +23,28 @@ struct BalancedWrappingOracleTests {
                     return choices[digits % choices.count]
                 }
                 for breadth: CGFloat in [3, 6, 9] {
-                    let expected = exhaustiveRigidWrapping(items, breadth: breadth)
+                    let expected = exhaustiveWrapping(items, breadth: breadth)
                     let actual = KnuthPlassLineBreaker().wrapItemsToLines(items: items, in: breadth)
                     #expect(actual == expected, "count:\(count) case:\(code) breadth:\(breadth)")
                 }
+            }
+        }
+    }
+
+    @Test func mixedPriorityLayouts_matchExhaustivePartitions() {
+        let items: [MeasuredItem] = [
+            .init(size: 2 ... 6, spacing: 1, priority: 2),
+            .init(size: 3 ... 5, spacing: 1, priority: 0),
+            .init(size: 4 ... 9, spacing: -2, priority: 3),
+            .init(size: 1 ... 2, spacing: 0, priority: 1),
+            .init(size: 2 ... 8, spacing: 3, priority: 4),
+        ]
+        for start in items.indices {
+            let rotated = Array(items[start...] + items[..<start])
+            for breadth in 3 ... 19 {
+                let expected = exhaustiveWrapping(rotated, breadth: CGFloat(breadth))
+                let actual = KnuthPlassLineBreaker().wrapItemsToLines(items: rotated, in: CGFloat(breadth))
+                #expect(actual == expected, "rotation: \(start), breadth: \(breadth)")
             }
         }
     }
@@ -85,8 +103,9 @@ private func exhaustiveUniformCost(minima: [CGFloat], growth: CGFloat, breadth: 
 }
 
 /// Enumerates every partition; no dynamic programming, production fitting, or production sizing.
-/// Scope: small rigid integer inputs. Flexible allocation and floating-point rules have exact tests.
-private func exhaustiveRigidWrapping(_ items: [MeasuredItem], breadth: CGFloat) -> WrappedLines {
+/// Uses integer inputs. Each flexible item has a distinct priority, so it can claim its full
+/// growth before the next item receives space. Equal-priority growth has a separate oracle.
+private func exhaustiveWrapping(_ items: [MeasuredItem], breadth: CGFloat) -> WrappedLines {
     var bestCost = CGFloat.infinity
     var bestStarts: [Int] = []
     var best: WrappedLines = []
@@ -102,7 +121,7 @@ private func exhaustiveRigidWrapping(_ items: [MeasuredItem], breadth: CGFloat) 
                 valid = false
                 break
             }
-            let line = range.map { index in
+            var line = range.map { index in
                 let clearsSpacing = index == start || (index == start + 1 && items[start].isLineBreakView)
                 return WrappedItem(index: index, size: items[index].size.lowerBound, leadingSpace: clearsSpacing ? 0 : items[index].spacing)
             }
@@ -111,8 +130,15 @@ private func exhaustiveRigidWrapping(_ items: [MeasuredItem], breadth: CGFloat) 
                 valid = false
                 break
             }
-            let difference = breadth - used
-            cost += difference * difference + CGFloat(items.count - start) * 5
+            var remaining = breadth - used
+            let flexible = line.indices.filter { items[line[$0].index].size.upperBound > line[$0].size }
+            for position in flexible.sorted(by: { items[line[$0].index].priority > items[line[$1].index].priority }) where remaining > 0 {
+                let growth = min(remaining, items[line[position].index].size.upperBound - line[position].size)
+                line[position].size += growth
+                remaining -= growth
+                cost += growth * growth
+            }
+            cost += remaining * remaining + CGFloat(items.count - start) * 5
             lines.append(line)
         }
         // Equal-cost solutions choose the latest final break, then the latest preceding break.

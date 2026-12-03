@@ -9,15 +9,16 @@ struct SeparatorPlanTests {
         let plan = SeparatorPlan(subviews: [
             .init(role: .content),
             .init(role: .itemSeparator),
-            .init(role: .lineSeparator),
             .init(role: .itemSeparatorOverride(isEmpty: isEmpty)),
             .init(role: .itemSeparator),
-            .init(role: .lineSeparator),
             .init(role: .content),
+            .init(role: .pooledLineSeparator(0)),
+            .init(role: .pooledLineSeparator(1)),
         ])
-        #expect(plan.contentIndices == [0, 6])
-        #expect(plan.separatorIndices == [1, 2, 3, 4, 5])
-        #expect(separatorPlanDiagram(plan) == (isEmpty ? "A -- item:none / line:F --> G" : "A -- item:D / line:F --> G"))
+        #expect(plan.contentIndices == [0, 4])
+        #expect(plan.separatorIndices == [1, 2, 3, 5, 6])
+        #expect(itemSeparatorDiagram(plan) == (isEmpty ? "A -- none --> E" : "A -- C --> E"))
+        #expect(plan.lineSeparator(before: 4, atBoundary: 0) == 5)
     }
 
     @Test func consecutiveExplicitSeparators_useLast_andIgnoreEdges() {
@@ -67,18 +68,18 @@ struct SeparatorPlanTests {
         #expect(plan.itemSeparator(before: 2, after: 1) == nil)
     }
 
-    @Test func bothSeparatorsInGap_arePairedToTheFollowingItem() {
+    @Test func contentGapAndVisualBoundary_selectDifferentSeparators() {
         let plan = SeparatorPlan(subviews: [
             .init(role: .content),
             .init(role: .itemSeparator),
-            .init(role: .lineSeparator),
             .init(role: .content),
+            .init(role: .pooledLineSeparator(0)),
         ])
-        #expect(plan.contentIndices == [0, 3])
-        #expect(plan.separatorIndices == [1, 2])
-        #expect(separatorPlanDiagram(plan) == "A -- item:B / line:C --> D")
+        #expect(itemSeparatorDiagram(plan) == "A -- B --> C")
+        #expect(plan.lineSeparator(before: 2, atBoundary: 0) == 3)
+        #expect(plan.lineSeparator(before: 2, atBoundary: 1) == nil)
         #expect(plan.itemSeparator(before: 0, after: 0) == nil)
-        #expect(plan.lineSeparator(before: 0) == nil)
+        #expect(plan.lineSeparator(before: 0, atBoundary: 0) == nil)
     }
 
     @Test func onlyItemSeparators_leaveLineSeparatorNil() {
@@ -93,25 +94,25 @@ struct SeparatorPlanTests {
         #expect(plan.separatorIndices == [1, 3])
         #expect(plan.itemSeparator(before: 2, after: 0) == 1)
         #expect(plan.itemSeparator(before: 4, after: 2) == 3)
-        #expect(plan.lineSeparator(before: 2) == nil)
-        #expect(plan.lineSeparator(before: 4) == nil)
+        #expect(plan.lineSeparator(before: 2, atBoundary: 0) == nil)
+        #expect(plan.lineSeparator(before: 4, atBoundary: 0) == nil)
     }
 
     @Test func gapTouchingLineBreak_isIneligible() {
         let plan = SeparatorPlan(subviews: [
             .init(role: .content),
             .init(role: .itemSeparator),
-            .init(role: .lineSeparator),
             .init(role: .lineBreak),
             .init(role: .itemSeparator),
-            .init(role: .lineSeparator),
             .init(role: .content),
+            .init(role: .pooledLineSeparator(0)),
+            .init(role: .pooledLineSeparator(1)),
         ])
-        #expect(plan.contentIndices == [0, 3, 6])
-        #expect(plan.itemSeparator(before: 3, after: 0) == nil)
-        #expect(plan.itemSeparator(before: 6, after: 3) == nil)
-        #expect(plan.lineSeparator(before: 3) == nil)
-        #expect(plan.lineSeparator(before: 6) == nil)
+        #expect(plan.contentIndices == [0, 2, 4])
+        #expect(plan.itemSeparator(before: 2, after: 0) == nil)
+        #expect(plan.itemSeparator(before: 4, after: 2) == nil)
+        #expect(plan.lineSeparator(before: 2, atBoundary: 0) == nil)
+        #expect(plan.lineSeparator(before: 4, atBoundary: 1) == nil)
     }
 
     @Test func singleContentItem_hasNoGaps() {
@@ -121,7 +122,7 @@ struct SeparatorPlanTests {
         #expect(plan.contentIndices == [0])
         #expect(plan.separatorIndices.isEmpty)
         #expect(plan.itemSeparator(before: 0, after: 0) == nil)
-        #expect(plan.lineSeparator(before: 0) == nil)
+        #expect(plan.lineSeparator(before: 0, atBoundary: 0) == nil)
     }
 
     @Test func empty_isStable() {
@@ -129,7 +130,7 @@ struct SeparatorPlanTests {
         #expect(plan.contentIndices.isEmpty)
         #expect(plan.separatorIndices.isEmpty)
         #expect(plan.itemSeparator(before: 0, after: 0) == nil)
-        #expect(plan.lineSeparator(before: 0) == nil)
+        #expect(plan.lineSeparator(before: 0, atBoundary: 0) == nil)
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -197,7 +198,7 @@ struct SeparatorPlanTests {
             .init(role: .content),
             .init(role: .itemSeparatorOverride(isEmpty: false), origin: .overflowBuilder),
             .init(role: .itemSeparator, origin: .overflowBuilder),
-            .init(role: .lineSeparator, origin: .overflowBuilder),
+            .init(role: .pooledLineSeparator(0), origin: .overflowBuilder),
             .init(role: .content, origin: .overflowBuilder),
         ])
         #expect(plan.itemSeparator(before: 4, after: 0) == 1)

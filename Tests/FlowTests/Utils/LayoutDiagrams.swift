@@ -35,14 +35,14 @@ func expectWrappedLines(
     #expect(wrappedLineDiagram(lines, unit: unit) == expected(), sourceLocation: sourceLocation)
 }
 
-/// Shows the selected item/line alternatives for each content gap, including an explicit absence.
-func separatorPlanDiagram(_ plan: SeparatorPlan) -> String {
+/// Shows the item separator selected for each content gap, including an explicit absence.
+func itemSeparatorDiagram(_ plan: SeparatorPlan) -> String {
     func label(_ index: Int?) -> String {
         guard let index else { return "none" }
         let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
         return letters.indices.contains(index) ? String(letters[index]) : "[\(index)]"
     }
     return zip(plan.contentIndices, plan.contentIndices.dropFirst()).map { previous, current in
-        "\(label(previous)) -- item:\(label(plan.itemSeparator(before: current, after: previous))) / line:\(label(plan.lineSeparator(before: current))) --> \(label(current))"
+        "\(label(previous)) -- \(label(plan.itemSeparator(before: current, after: previous))) --> \(label(current))"
     }.joined(separator: "\n")
 }

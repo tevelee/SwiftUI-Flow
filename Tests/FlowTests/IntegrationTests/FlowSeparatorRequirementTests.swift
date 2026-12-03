@@ -141,8 +141,8 @@ struct FlowSeparatorRequirementTests {
         #expect(result.reportedSize == (30 × 22))
         #expect(subviews[0].placement?.position == .zero)
         #expect(subviews[5].placement?.position == CGPoint(x: 0, y: 10))
-        #expect(subviews[6].placement?.position == CGPoint(x: 0, y: 12))
-        #expect([1, 2, 3, 4].allSatisfy { isParked(subviews[$0], in: result.reportedSize) })
+        #expect(subviews[4].placement?.position == CGPoint(x: 0, y: 12))
+        #expect([1, 2, 3, 6].allSatisfy { isParked(subviews[$0], in: result.reportedSize) })
     }
 
     @Test func explicitSeparators_doNotCountAsHiddenItems() {
@@ -224,8 +224,8 @@ struct FlowSeparatorRequirementTests {
             size: 50 × 22,
             placements: [
                 .init(position: (0, 0), size: 50 × 10),
-                .init(position: (0, 10), size: 50 × 2),
                 .init(position: (0, 12), size: 50 × 10),
+                .init(position: (0, 10), size: 50 × 2),
             ]
         )
     }
@@ -248,8 +248,8 @@ struct FlowSeparatorRequirementTests {
             size: 50 × 38,
             placements: [
                 .init(position: (0, 0), size: 50 × 10),  // row 0
-                .init(position: (0, 18), size: 50 × 2),  // separator with 8pt gap on each side
                 .init(position: (0, 28), size: 50 × 10),  // row 1
+                .init(position: (0, 18), size: 50 × 2),  // separator with 8pt gap on each side
             ]
         )
     }
@@ -257,8 +257,7 @@ struct FlowSeparatorRequirementTests {
     // MARK: - The item/line swap
 
     @Test func gapDrawsItemSeparatorInline_orLineSeparatorWhenWrapped() {
-        // Same gap owns both separators. On one line the item separator shows; when the gap wraps,
-        // the item separator is dropped and the line separator is drawn instead.
+        // Wrapping parks the gap’s item separator and places the first pooled divider.
         let subviews = interleaved(
             content: [50 × 10, 50 × 10],
             itemSeparator: { 8 × 10 },
@@ -276,8 +275,8 @@ struct FlowSeparatorRequirementTests {
             placements: [
                 .init(position: (0, 0), size: 50 × 10),  // c0
                 .init(position: (0, CGFloat(100 + 1_000_000)), size: 8 × 10),  // item separator parked off-screen
-                .init(position: (0, 10), size: 50 × 2),  // line separator drawn instead
                 .init(position: (0, 12), size: 50 × 10),  // c1
+                .init(position: (0, 10), size: 50 × 2),  // first pooled divider
             ]
         )
     }
@@ -299,7 +298,7 @@ struct FlowSeparatorRequirementTests {
             ? .vertical(horizontalSpacing: 0, verticalSpacing: 2, justified: true, distributeItemsEvenly: evenly)
             : .horizontal(horizontalSpacing: 2, verticalSpacing: 0, justified: true, distributeItemsEvenly: evenly)
         let result = FlowLayoutScenario(layout: layout, subviews: subviews, proposal: 100 × 100).layoutThatFits()
-        let divider = try #require(subviews.first { $0[FlowSubviewRoleLayoutValueKey.self] == .lineSeparator && !isParked($0, in: result.reportedSize) })
+        let divider = try #require(subviews.first { $0[FlowSubviewRoleLayoutValueKey.self] == .pooledLineSeparator(0) })
         let placement = try #require(divider.placement)
         #expect(placement.size == (vertical ? 2 × 100 : 100 × 2))
         #expect(result.reportedSize == (vertical ? 22 × 100 : 100 × 22))
@@ -458,8 +457,7 @@ struct FlowSeparatorRequirementTests {
 
     // MARK: - Helpers
 
-    /// Interleaves item/line separators between the given content subviews, mirroring what the
-    /// `_VariadicView` interleaver produces: `c0, [itemSep], [lineSep], c1, …` with none at the edges.
+    /// Mirrors the builder: item separators follow their source items and the divider pool follows all content.
     private func interleaved(
         content: [TestSubview],
         itemSeparator: (() -> TestSubview)? = nil,
@@ -474,9 +472,11 @@ struct FlowSeparatorRequirementTests {
                 separator[FlowSubviewRoleLayoutValueKey.self] = .itemSeparator
                 result.append(separator)
             }
-            if let lineSeparator {
+        }
+        if let lineSeparator {
+            for boundary in content.indices.dropLast() {
                 let separator = lineSeparator()
-                separator[FlowSubviewRoleLayoutValueKey.self] = .lineSeparator
+                separator[FlowSubviewRoleLayoutValueKey.self] = .pooledLineSeparator(boundary)
                 result.append(separator)
             }
         }

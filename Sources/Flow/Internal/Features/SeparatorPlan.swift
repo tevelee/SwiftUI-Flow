@@ -1,8 +1,7 @@
 /// A pure description of how separators relate to content items, derived once per cache refresh from
 /// the subviews' ``FlowSubviewRole`` tags.
 ///
-/// Each eligible content gap selects an item separator. Line separators come from visual-boundary
-/// slots or an attached gap separator.
+/// Each eligible content gap selects an item separator. Line separators come from slots keyed by visual boundary.
 /// An explicit ``ItemSeparator`` replaces the automatic item separator; the last override wins,
 /// and an empty override selects no item separator. At most one separator is drawn: the item separator when the two
 /// items share a line, the line separator when the layout breaks between them. Edges have no gap, so
@@ -20,7 +19,6 @@ struct SeparatorPlan {
 
     private struct Gap {
         var itemSeparator: Int?
-        var lineSeparator: Int?
         /// A gap is eligible only between two real items. Gaps touching a manual line-break marker
         /// (``LineBreak``) are skipped so separators never collide with an explicit break.
         var isEligible: Bool
@@ -60,7 +58,6 @@ struct SeparatorPlan {
             let current = contentIndices[position]
             var gap = Gap(
                 itemSeparator: nil,
-                lineSeparator: nil,
                 isEligible: subviews[previous].role != .lineBreak && subviews[current].role != .lineBreak
             )
             var overrideIndex: Int?
@@ -68,16 +65,13 @@ struct SeparatorPlan {
                 switch subviews[between].role {
                     case .itemSeparator: gap.itemSeparator = gap.itemSeparator ?? between
                     case .itemSeparatorOverride: overrideIndex = between
-                    case .lineSeparator: gap.lineSeparator = gap.lineSeparator ?? between
                     case .content, .lineBreak, .pooledLineSeparator: break
                 }
             }
             if let overrideIndex, case .itemSeparatorOverride(let isEmpty) = subviews[overrideIndex].role {
                 gap.itemSeparator = isEmpty ? nil : overrideIndex
-                // Anchor the line boundary after the override so the interleaver can identify it.
-                gap.lineSeparator = ((overrideIndex + 1) ..< current).first { subviews[$0].role == .lineSeparator } ?? gap.lineSeparator
             }
-            gaps.append(gap.itemSeparator != nil || gap.lineSeparator != nil || !pooled.isEmpty ? gap : nil)
+            gaps.append(gap)
         }
 
         self.contentIndices = contentIndices
@@ -100,7 +94,7 @@ struct SeparatorPlan {
                         overflowOverride = (index, isEmpty)
                     case .content, .lineBreak:
                         break
-                    case .itemSeparator, .lineSeparator, .pooledLineSeparator:
+                    case .itemSeparator, .pooledLineSeparator:
                         continue
                 }
                 break
@@ -125,14 +119,12 @@ struct SeparatorPlan {
         return gap.itemSeparator
     }
 
-    /// Selects a visual-boundary slot or a separator attached directly to the eligible source gap.
-    func lineSeparator(before contentIndex: Int, atBoundary boundary: Int? = nil) -> Int? {
-        guard let position = positionByContentIndex[contentIndex],
-            let gap = gap(before: position), gap.isEligible
+    /// Selects the visual divider at a wrap between eligible content items.
+    func lineSeparator(before contentIndex: Int, atBoundary boundary: Int) -> Int? {
+        guard contentIndex != overflowIndex, let position = positionByContentIndex[contentIndex],
+            gap(before: position)?.isEligible == true
         else { return nil }
-        // Overflow is appended outside the separator builder, so it has no automatic line gap.
-        if contentIndex != overflowIndex, let boundary, let separator = pooledLineSeparators[boundary] { return separator }
-        return gap.lineSeparator
+        return pooledLineSeparators[boundary]
     }
 
     /// The gap immediately before content position `position`, if any.

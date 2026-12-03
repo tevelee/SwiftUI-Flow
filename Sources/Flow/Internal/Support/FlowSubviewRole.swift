@@ -13,8 +13,6 @@ enum FlowSubviewRole: Sendable, Hashable {
     case itemSeparator
     /// A caller-supplied boundary override. An empty override keeps ordinary item spacing.
     case itemSeparatorOverride(isEmpty: Bool)
-    /// A separator drawn between two lines.
-    case lineSeparator
     /// A line separator anchored to a visual boundary, independently of content gaps.
     case pooledLineSeparator(Int)
 
@@ -24,7 +22,7 @@ enum FlowSubviewRole: Sendable, Hashable {
     var isSeparator: Bool {
         switch self {
             case .content, .lineBreak: false
-            case .itemSeparator, .itemSeparatorOverride, .lineSeparator, .pooledLineSeparator: true
+            case .itemSeparator, .itemSeparatorOverride, .pooledLineSeparator: true
         }
     }
 }

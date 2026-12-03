@@ -21,36 +21,36 @@ struct SeparatorSnapshots {
         }
     }
 
-    /// When the gap wraps, the line separator (B) becomes its own full-width line between rows.
+    /// When the gap wraps, the pooled divider (C) becomes its own full-width line between rows.
     @Test func lineSeparator_betweenRows() {
         let sut: FlowLayout = .horizontal(horizontalSpacing: 0, verticalSpacing: 0)
         let separator = (0 × 1) ... (inf × 1)
-        separator[FlowSubviewRoleLayoutValueKey.self] = .lineSeparator
-        let result = sut.layout([3 × 1, separator, 3 × 1], in: 3 × 3)
+        separator[FlowSubviewRoleLayoutValueKey.self] = .pooledLineSeparator(0)
+        let result = sut.layout([3 × 1, 3 × 1, separator], in: 3 × 3)
         assertLayoutRendering(result) {
             """
             +---+
             |AAA|
-            |BBB|
             |CCC|
+            |BBB|
             +---+
             """
         }
     }
 
     /// With both configured, a gap on one line draws the item separator (B) and hides the line
-    /// separator (C, parked off-canvas); D is the second item.
+    /// separator (D, parked off-canvas); C is the second item.
     @Test func itemSeparatorWins_whenItemsShareALine() {
         let sut: FlowLayout = .horizontal(horizontalSpacing: 0, verticalSpacing: 0)
         let itemSeparator = TestSubview(size: 1 × 1)
         itemSeparator[FlowSubviewRoleLayoutValueKey.self] = .itemSeparator
         let lineSep = (0 × 1) ... (inf × 1)
-        lineSep[FlowSubviewRoleLayoutValueKey.self] = .lineSeparator
-        let result = sut.layout([3 × 1, itemSeparator, lineSep, 3 × 1], in: 8 × 2)
+        lineSep[FlowSubviewRoleLayoutValueKey.self] = .pooledLineSeparator(0)
+        let result = sut.layout([3 × 1, itemSeparator, 3 × 1, lineSep], in: 8 × 2)
         assertLayoutRendering(result) {
             """
             +--------+
-            |AAABDDD |
+            |AAABCCC |
             |        |
             +--------+
             """
